@@ -22,13 +22,8 @@ fn dedent_block(block: &str) -> String {
     }
     let lines: Vec<&str> = body
         .split('\n')
-        .map(|l| {
-            if l.len() >= indent {
-                &l[indent..]
-            } else {
-                l.trim_start()
-            }
-        })
+        // (`get`: a blank line of wide spaces can be long enough in bytes, with `indent` inside a character.)
+        .map(|l| l.get(indent..).unwrap_or_else(|| l.trim_start()))
         .collect();
     format!("{first}\n{}", lines.join("\n"))
 }
@@ -94,5 +89,16 @@ mod tests {
         );
         assert_eq!(unindent("no ``` fence closed"), "no ``` fence closed");
         assert_eq!(unindent("```\nflat\n```"), "```\nflat\n```");
+    }
+
+    /// A blank line made of wide spaces (pasted code often has a no-break space on its empty lines) is
+    /// shorter in characters than in bytes: cutting the indent off it by bytes split a character.
+    #[test]
+    fn blank_lines_of_wide_spaces_do_not_panic() {
+        assert_eq!(unindent("```\n a\n\u{a0}\n b\n```"), "```\na\n\nb\n```");
+        assert_eq!(
+            unindent("```\n    a\n\u{3000}\u{3000}\n    b\n```"),
+            "```\na\n\nb\n```"
+        );
     }
 }

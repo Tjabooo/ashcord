@@ -3,8 +3,9 @@
 
 use anyhow::{Context, Result};
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
-    GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints,
+    BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType,
+    ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose,
+    NameConstraints,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
@@ -48,7 +49,12 @@ fn ca_params() -> Result<CertificateParams> {
             .iter()
             .map(|d| GeneralSubtree::DnsName((*d).into()))
             .collect(),
-        excluded_subtrees: vec![],
+        // A DNS constraint alone leaves IP addresses open (constraints only bind names of their own type):
+        // shut every address out, so the CA can't sign for `https://192.168.1.1` either.
+        excluded_subtrees: vec![
+            GeneralSubtree::IpAddress(CidrSubnet::V4([0; 4], [0; 4])),
+            GeneralSubtree::IpAddress(CidrSubnet::V6([0; 16], [0; 16])),
+        ],
     });
     let now = OffsetDateTime::now_utc();
     p.not_before = now - Duration::days(1);
@@ -221,6 +227,26 @@ mod tests {
             r.is_err(),
             "a certificate for example.com must not validate"
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A DNS-name constraint says nothing about IP addresses: without an IP constraint the CA could still
+    /// sign for `https://192.168.1.1` or any other site reached by address.
+    #[test]
+    fn name_constraint_blocks_ip_addresses() {
+        let dir = std::env::temp_dir().join(format!("ashcord-ca-ip-{}", std::process::id()));
+        let a = Authority::load_or_create(&dir).unwrap();
+        for ip in ["192.168.1.1", "1.1.1.1", "2606:4700:4700::1111"] {
+            let leaf = a.leaf(ip).unwrap();
+            let r = verifier(&a).verify_server_cert(
+                &leaf.cert[0],
+                &[],
+                &ServerName::try_from(ip).unwrap(),
+                &[],
+                UnixTime::now(),
+            );
+            assert!(r.is_err(), "a certificate for {ip} must not validate");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -102,10 +102,12 @@ impl MessageLogger {
         let path = cx.paths.message_log();
         let write = || -> std::io::Result<()> {
             std::fs::create_dir_all(path.parent().unwrap())?;
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)?;
+            let mut o = std::fs::OpenOptions::new();
+            o.create(true).append(true);
+            // Other people's (deleted) messages, DMs included: for this user only.
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            let mut f = o.open(&path)?;
             writeln!(f, "{line}")
         };
         if let Err(e) = write() {
@@ -269,6 +271,28 @@ mod tests {
         w.cfg.plugins.message_logger.write_log = false;
         w.account.user_id = Some(1);
         w
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn message_log_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut w = world();
+        w.cfg.plugins.message_logger.write_log = true;
+        w.paths.data = std::env::temp_dir().join(format!("ashcord-log-{}", std::process::id()));
+        let p = MessageLogger::default();
+        w.dispatch(&p, r#"{"op":0,"t":"MESSAGE_CREATE","d":{"id":"50","channel_id":"9","content":"hej","author":{"id":"2"}}}"#);
+        w.dispatch(
+            &p,
+            r#"{"op":0,"t":"MESSAGE_DELETE","d":{"id":"50","channel_id":"9"}}"#,
+        );
+        let mode = std::fs::metadata(w.paths.message_log())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        std::fs::remove_dir_all(&w.paths.data).ok();
+        assert_eq!(mode, 0o600, "messages.jsonl is readable by other users");
     }
 
     #[test]
