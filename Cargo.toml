@@ -37,6 +37,13 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 webpki-roots = "1"
 zstd = "0.14"
 
+[target.'cfg(windows)'.dependencies]
+tray-icon = "0.21"
+windows-service = "0.8"
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+winreg = "0.55"
+winit = "0.30"
+
 [profile.release]
 lto = "thin"
 strip = true

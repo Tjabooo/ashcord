@@ -56,6 +56,28 @@ ashcord setup      # config, local CA, trust it, import Vencord plugin choices
 ashcord launch     # quit Discord first; starts the proxy and Discord through it
 ```
 
+On Windows, `ashcord` and `ashcord launch` run in the notification area instead of opening a
+console. Without a service installed, `ashcord` starts the proxy and `ashcord launch` also starts
+Discord through it. With the service installed, the tray icon controls the service; `ashcord launch`
+starts the service if needed and then starts Discord. Right-click the icon to check status, start or
+stop the service, or exit the tray controller. Tray and service logs are saved at
+`%APPDATA%\ashcord\logs\ashcord.log`. To run commands from a terminal, use `ashcord run`,
+`ashcord plugins`, or another CLI command as usual.
+
+To install the Windows Service, first run `ashcord setup`, then open an elevated terminal under the
+same Windows account and run:
+
+```powershell
+ashcord service install --auto-start --tray-at-logon
+```
+
+The service starts immediately after installation. `--auto-start` also starts it during Windows
+boot; omit that flag to leave it set to manual startup. `--tray-at-logon` adds the tray controller
+to this user's sign-in startup. The service runs as the restricted LocalService account, with access
+granted only to Ashcord's config and data folders; its executable is installed under Program Files.
+Use `ashcord service status`, `ashcord service start`, and `ashcord service stop` to manage it from a
+terminal. Remove the service with `ashcord service uninstall` (requires administrator rights).
+
 Then:
 
 ```sh
@@ -67,7 +89,7 @@ ashcord selftest                # check everything against the real Discord (no 
 
 `ashcord launch` finds Discord (Stable, Canary or PTB; Flatpak on Linux) and passes it
 `--proxy-server`. For another client: `ashcord launch -- /path/to/client`. To run the proxy on its own
-(e.g. as a service): `ashcord run`, then point the client at `http://127.0.0.1:18463`.
+from a terminal: `ashcord run`, then point the client at `http://127.0.0.1:18463`.
 
 Gateway plugins (the message logger, for example) take effect when Discord reconnects: press Ctrl+R in
 Discord after enabling one.
