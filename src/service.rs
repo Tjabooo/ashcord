@@ -11,7 +11,7 @@ mod windows {
         process::Command,
         sync::{Arc, Mutex, OnceLock, mpsc},
         thread,
-        time::{Duration, Instant},
+        time::{Duration, Instant, SystemTime},
     };
     use windows_service::{
         service::{
@@ -199,6 +199,8 @@ mod windows {
         save_installed_paths(&paths)
             .context("service is registered, but its uninstall paths could not be saved")?;
         start_service().context("service is installed, but could not be started")?;
+        let shortcut = create_desktop_shortcut(&service_exe)
+            .context("service is running, but its desktop shortcut could not be created")?;
         println!(
             "Ashcord service installed and started{}.",
             if auto_start {
@@ -207,10 +209,101 @@ mod windows {
                 " (manual startup)"
             }
         );
+        println!(
+            "Discord with Ashcord shortcut created at {}.",
+            shortcut.display()
+        );
         if tray_at_logon {
             println!("The tray controller will start when this user signs in.");
         }
         Ok(())
+    }
+
+    fn create_desktop_shortcut(executable: &Path) -> Result<PathBuf> {
+        const SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+try {
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($env:ASHCORD_SHORTCUT_PATH)
+    $shortcut.TargetPath = $env:ASHCORD_SHORTCUT_TARGET
+    $shortcut.Arguments = 'launch'
+    $shortcut.WorkingDirectory = Split-Path -Parent $env:ASHCORD_SHORTCUT_TARGET
+    $shortcut.Description = 'Launch Discord through Ashcord'
+    $shortcut.IconLocation = "$($env:ASHCORD_SHORTCUT_ICON),0"
+    $shortcut.Save()
+} catch {
+    [Console]::Error.WriteLine($_.ToString())
+    exit 1
+}
+"#;
+
+        let desktop = dirs::desktop_dir().context("locating this user's Desktop")?;
+        let shortcut = desktop.join("Discord with Ashcord.lnk");
+        let icon = discord_icon_path()?.unwrap_or_else(|| executable.to_path_buf());
+        let output = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+            .env("ASHCORD_SHORTCUT_PATH", &shortcut)
+            .env("ASHCORD_SHORTCUT_TARGET", executable)
+            .env("ASHCORD_SHORTCUT_ICON", icon)
+            .output()
+            .context("starting PowerShell to create the desktop shortcut")?;
+        if !output.status.success() {
+            let detail = String::from_utf8_lossy(&output.stderr);
+            bail!(
+                "PowerShell could not create the desktop shortcut: {}",
+                detail.trim()
+            );
+        }
+        Ok(shortcut)
+    }
+
+    fn discord_icon_path() -> Result<Option<PathBuf>> {
+        let Some(local_data) = dirs::data_local_dir() else {
+            return Ok(None);
+        };
+        for (folder, executable) in [
+            ("Discord", "Discord.exe"),
+            ("DiscordCanary", "DiscordCanary.exe"),
+            ("DiscordPTB", "DiscordPTB.exe"),
+        ] {
+            let install_dir = local_data.join(folder);
+            let entries = match std::fs::read_dir(&install_dir) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("reading {}", install_dir.display()));
+                }
+            };
+            let mut latest: Option<(SystemTime, PathBuf)> = None;
+            for entry in entries {
+                let entry = entry.with_context(|| format!("reading {}", install_dir.display()))?;
+                if !entry.file_type()?.is_dir()
+                    || !entry.file_name().to_string_lossy().starts_with("app-")
+                {
+                    continue;
+                }
+                let path = entry.path().join(executable);
+                if !path.is_file() {
+                    continue;
+                }
+                let modified = path
+                    .metadata()
+                    .with_context(|| format!("reading {}", path.display()))?
+                    .modified()
+                    .with_context(|| format!("reading modification time for {}", path.display()))?;
+                if latest
+                    .as_ref()
+                    .map_or(true, |(latest_modified, _)| modified > *latest_modified)
+                {
+                    latest = Some((modified, path));
+                }
+            }
+            if let Some((_, path)) = latest {
+                return Ok(Some(path));
+            }
+        }
+        Ok(None)
     }
 
     fn uninstall(paths: &Paths) -> Result<()> {

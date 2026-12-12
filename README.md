@@ -75,6 +75,8 @@ The service starts immediately after installation. `--auto-start` also starts it
 boot; omit that flag to leave it set to manual startup. `--tray-at-logon` adds the tray controller
 to this user's sign-in startup. The service runs as the restricted LocalService account, with access
 granted only to Ashcord's config and data folders; its executable is installed under Program Files.
+Service installation also creates a `Discord with Ashcord` shortcut on the installing user's Desktop,
+using Discord's icon when an installed Discord client is found.
 Use `ashcord service status`, `ashcord service start`, and `ashcord service stop` to manage it from a
 terminal. Remove the service with `ashcord service uninstall` (requires administrator rights).
 
