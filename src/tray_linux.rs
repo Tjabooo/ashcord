@@ -1,6 +1,6 @@
 //! `ashcord tray` on Linux: a tray icon (StatusNotifierItem, the freedesktop/KDE tray protocol) so
-//! the proxy runs without a terminal. The Windows tray is in `tray`. If the systemd user service is installed the tray controls it;
-//! otherwise the tray runs the proxy itself.
+//! the proxy runs without a terminal. If the systemd user service is installed the tray controls it;
+//! otherwise the tray runs the proxy itself. The Windows tray is in `tray`.
 
 use crate::config::{Config, Paths};
 use crate::{app, desktop, launch, notify, plugins, proxy};
