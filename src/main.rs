@@ -7,6 +7,8 @@ mod app;
 mod ca;
 mod codec;
 mod config;
+#[cfg(target_os = "linux")]
+mod desktop;
 mod etf;
 mod gateway;
 mod launch;
@@ -18,6 +20,8 @@ mod selftest;
 mod service;
 mod state;
 mod tray;
+#[cfg(target_os = "linux")]
+mod tray_linux;
 mod trust;
 mod val;
 mod vencord;
@@ -44,7 +48,7 @@ struct Cli {
 enum Cmd {
     /// Run the proxy in the console. Point Discord at it with `--proxy-server=http://127.0.0.1:18463`.
     Run,
-    /// Run the proxy or service controller in the Windows notification area.
+    /// Run the proxy or service controller as a tray icon (Windows notification area, Linux tray).
     Tray {
         #[arg(long, hide = true)]
         config: Option<std::path::PathBuf>,
@@ -56,7 +60,7 @@ enum Cmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
-    /// Install and manage the Windows proxy service.
+    /// Install and manage the proxy service (Windows service, or systemd user service on Linux).
     Service {
         #[command(subcommand)]
         command: ServiceCmd,
@@ -86,20 +90,39 @@ enum Cmd {
     Selftest,
     /// Print where config, CA and logs live.
     Paths,
+    /// Add Ashcord to the app menu and start the tray at login (or remove that).
+    #[cfg(target_os = "linux")]
+    Desktop {
+        #[command(subcommand)]
+        action: DesktopAction,
+    },
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Subcommand)]
+enum DesktopAction {
+    /// App menu entry and icon, plus tray autostart at login.
+    Install {
+        /// Only the app menu entry; don't start the tray at login.
+        #[arg(long)]
+        no_autostart: bool,
+    },
+    /// Remove the app menu entry, the autostart entry and the icon.
+    Uninstall,
 }
 
 #[derive(Subcommand)]
 enum ServiceCmd {
-    /// Install the service (requires administrator rights).
+    /// Install and start the service (Windows: needs administrator rights; Linux: no root needed).
     Install {
-        /// Start automatically when Windows boots.
+        /// Start automatically when Windows boots (Linux: when you log in).
         #[arg(long)]
         auto_start: bool,
         /// Add the tray controller to this user account's sign-in startup.
         #[arg(long)]
         tray_at_logon: bool,
     },
-    /// Stop and remove the service and its installed executable.
+    /// Stop and remove the service (Windows: and its installed executable).
     Uninstall,
     /// Start the service.
     Start,
@@ -156,6 +179,11 @@ fn main() -> Result<()> {
                 cli.cmd.as_ref(),
                 Some(Cmd::Tray { .. } | Cmd::Launch { .. })
             ));
+    // A Linux tray started without a terminal (app menu, autostart) logs to the file as well.
+    #[cfg(target_os = "linux")]
+    let tray_mode = tray_mode
+        || (matches!(cli.cmd.as_ref(), Some(Cmd::Tray { .. }))
+            && !std::io::IsTerminal::is_terminal(&std::io::stderr()));
     #[cfg(windows)]
     if !tray_mode && !service_mode {
         attach_console()?;
@@ -211,6 +239,11 @@ fn main() -> Result<()> {
             println!("log     {}", paths.message_log().display());
             Ok(())
         }
+        #[cfg(target_os = "linux")]
+        Cmd::Desktop { action } => match action {
+            DesktopAction::Install { no_autostart } => desktop::install(!no_autostart),
+            DesktopAction::Uninstall => desktop::uninstall(),
+        },
     };
     if (tray_mode || service_mode)
         && let Err(error) = &result

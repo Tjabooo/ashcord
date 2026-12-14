@@ -1,4 +1,4 @@
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use anyhow::bail;
 use anyhow::{Context, Result};
 
@@ -308,7 +308,15 @@ pub fn run(paths: crate::config::Paths, launch: Option<Vec<String>>) -> Result<(
     windows::run(paths, launch)
 }
 
-#[cfg(not(windows))]
+/// Linux: a StatusNotifierItem tray icon (see `tray_linux`). `launch` is only passed on Windows.
+#[cfg(target_os = "linux")]
+pub fn run(paths: crate::config::Paths, _launch: Option<Vec<String>>) -> Result<()> {
+    tokio::runtime::Runtime::new()
+        .context("starting the async runtime")?
+        .block_on(crate::tray_linux::run(paths))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn run(_paths: crate::config::Paths, _launch: Option<Vec<String>>) -> Result<()> {
-    bail!("the system tray mode is currently available only on Windows")
+    bail!("the system tray mode is currently available only on Windows and Linux")
 }

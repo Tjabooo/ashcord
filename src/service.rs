@@ -294,7 +294,7 @@ try {
                     .with_context(|| format!("reading modification time for {}", path.display()))?;
                 if latest
                     .as_ref()
-                    .map_or(true, |(latest_modified, _)| modified > *latest_modified)
+                    .is_none_or(|(latest_modified, _)| modified > *latest_modified)
                 {
                     latest = Some((modified, path));
                 }
@@ -861,7 +861,27 @@ try {
 #[cfg(windows)]
 pub use windows::{handle, is_installed, request_start, request_stop, start_service, status};
 
-#[cfg(not(windows))]
+/// Linux: a systemd user service running `ashcord run` (see `desktop`).
+#[cfg(target_os = "linux")]
+pub fn handle(command: crate::ServiceCmd, _paths: &crate::config::Paths) -> Result<()> {
+    use crate::ServiceCmd;
+    use crate::desktop;
+    match command {
+        ServiceCmd::Install {
+            auto_start,
+            tray_at_logon,
+        } => desktop::service_install(auto_start, tray_at_logon),
+        ServiceCmd::Uninstall => desktop::service_uninstall(),
+        ServiceCmd::Start => desktop::service_start(),
+        ServiceCmd::Stop => desktop::service_stop(),
+        ServiceCmd::Status => desktop::service_status(),
+        ServiceCmd::Run { .. } => {
+            bail!("`service run` is used by the Windows service; systemd runs `ashcord run`")
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn handle(_command: crate::ServiceCmd, _paths: &crate::config::Paths) -> Result<()> {
-    bail!("Windows service management is available only on Windows")
+    bail!("service management is available only on Windows and Linux")
 }
