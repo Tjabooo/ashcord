@@ -2,7 +2,9 @@
 
 use crate::ca::CA_NAME;
 use anyhow::{Context, Result, bail};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(all(unix, not(target_os = "macos")))]
+use std::path::PathBuf;
 use std::process::Command;
 
 fn run(cmd: &mut Command) -> Result<()> {

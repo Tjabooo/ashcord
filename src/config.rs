@@ -149,6 +149,7 @@ impl Default for RelationshipNotifier {
     }
 }
 
+#[derive(Clone)]
 pub struct Paths {
     pub config: PathBuf,
     pub data: PathBuf,

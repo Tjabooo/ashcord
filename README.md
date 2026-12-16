@@ -56,6 +56,58 @@ ashcord setup      # config, local CA, trust it, import Vencord plugin choices
 ashcord launch     # quit Discord first; starts the proxy and Discord through it
 ```
 
+On Windows, `ashcord` and `ashcord launch` run in the notification area instead of opening a
+console. Without a service installed, `ashcord` starts the proxy and `ashcord launch` also starts
+Discord through it. With the service installed, the tray icon controls the service; `ashcord launch`
+starts the service if needed and then starts Discord. Right-click the icon to check status, start or
+stop the service, or exit the tray controller. Tray and service logs are saved at
+`%APPDATA%\ashcord\logs\ashcord.log`. To run commands from a terminal, use `ashcord run`,
+`ashcord plugins`, or another CLI command as usual.
+
+To install the Windows Service, first run `ashcord setup`, then open an elevated terminal under the
+same Windows account and run:
+
+```powershell
+ashcord service install --auto-start --tray-at-logon
+```
+
+The service starts immediately after installation. `--auto-start` also starts it during Windows
+boot; omit that flag to leave it set to manual startup. `--tray-at-logon` adds the tray controller
+to this user's sign-in startup. The service runs as the restricted LocalService account, with access
+granted only to Ashcord's config and data folders; its executable is installed under Program Files.
+Service installation also creates a `Discord with Ashcord` shortcut on the installing user's Desktop,
+using Discord's icon when an installed Discord client is found.
+Use `ashcord service status`, `ashcord service start`, and `ashcord service stop` to manage it from a
+terminal. Remove the service with `ashcord service uninstall` (requires administrator rights).
+
+On Linux, the same commands give you a tray icon and a background service without a terminal:
+
+```sh
+ashcord desktop install   # "Ashcord" in the app menu, and the tray starts at login
+ashcord tray              # or start the tray icon now
+```
+
+The tray icon (orange while the proxy is up, grey while it isn't) runs the proxy and has a menu to
+launch Discord through it, switch plugins, edit the config and turn start-at-login on or off. Started
+from the app menu, it logs to `~/.local/share/ashcord/logs/ashcord.log`. `--no-autostart` skips
+start-at-login; `ashcord desktop uninstall` removes it all.
+
+To run the proxy as a systemd user service instead (no root needed):
+
+```sh
+ashcord service install --auto-start --tray-at-logon
+journalctl --user -u ashcord -f
+```
+
+As on Windows, the service starts right away; `--auto-start` also starts it at login and
+`--tray-at-logon` starts the tray at login. With the service installed, the tray controls it (start,
+stop, restart) instead of running its own proxy. `ashcord service status`, `start`, `stop` and
+`uninstall` work as on Windows.
+
+The Linux tray uses the StatusNotifierItem protocol, which KDE, Xfce, Cinnamon, MATE, Budgie and most
+other panels support. On GNOME it needs the AppIndicator extension (Ubuntu ships it on by default;
+elsewhere install `gnome-shell-extension-appindicator`).
+
 Then:
 
 ```sh
@@ -67,7 +119,7 @@ ashcord selftest                # check everything against the real Discord (no 
 
 `ashcord launch` finds Discord (Stable, Canary or PTB; Flatpak on Linux) and passes it
 `--proxy-server`. For another client: `ashcord launch -- /path/to/client`. To run the proxy on its own
-(e.g. as a service): `ashcord run`, then point the client at `http://127.0.0.1:18463`.
+from a terminal: `ashcord run`, then point the client at `http://127.0.0.1:18463`.
 
 Gateway plugins (the message logger, for example) take effect when Discord reconnects: press Ctrl+R in
 Discord after enabling one.
@@ -115,7 +167,9 @@ and trust path for it, then build the theme layer and a small set of code hooks 
 ashcord untrust    # removes the CA from the stores setup added it to
 ```
 
-Then delete the binary and the folders `ashcord paths` prints.
+Also run `ashcord service uninstall` if you installed the service, and on Linux
+`ashcord desktop uninstall` if you used it. Then delete the binary and the folders `ashcord paths`
+prints.
 
 ## License
 
