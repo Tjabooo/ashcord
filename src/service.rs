@@ -31,7 +31,10 @@ mod windows {
     const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     const RUN_VALUE: &str = "AshcordTray";
     const MACHINE_KEY: &str = "Software\\Ashcord\\Service";
-    const LOCAL_SERVICE_SID: &str = "*S-1-5-19";
+    /// Per-service virtual account: only this service runs with its SID.
+    const SERVICE_ACCOUNT: &str = "NT SERVICE\\AshcordProxy";
+    /// LocalService, used by earlier versions; its access is removed on install and uninstall.
+    const LEGACY_LOCAL_SERVICE_SID: &str = "*S-1-5-19";
     static SERVICE_PATHS: OnceLock<Paths> = OnceLock::new();
 
     pub fn handle(command: ServiceCmd, paths: &Paths) -> Result<()> {
@@ -120,27 +123,13 @@ mod windows {
         })?;
 
         let permission_paths = permission_paths(&paths);
-        for path in &permission_paths {
-            if let Err(error) = change_local_service_access(path, true) {
-                let rollback = rollback_install(&service_exe, &permission_paths);
-                return match rollback {
-                    Ok(()) => Err(error).with_context(|| {
-                        format!("granting the service access to {}", path.display())
-                    }),
-                    Err(rollback_error) => Err(anyhow!(
-                        "granting access to {} failed: {error:#}; installation cleanup also failed: {rollback_error:#}",
-                        path.display()
-                    )),
-                };
-            }
-        }
 
         let manager = match service_manager(
             ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE,
         ) {
             Ok(manager) => manager,
             Err(error) => {
-                let rollback = rollback_install(&service_exe, &permission_paths);
+                let rollback = rollback_install(&service_exe);
                 return match rollback {
                     Ok(()) => Err(error),
                     Err(rollback_error) => Err(anyhow!(
@@ -169,13 +158,13 @@ mod windows {
                 paths.data.as_os_str().to_owned(),
             ],
             dependencies: vec![],
-            account_name: Some("NT AUTHORITY\\LocalService".into()),
+            account_name: Some(SERVICE_ACCOUNT.into()),
             account_password: None,
         };
         let service = match manager.create_service(&info, ServiceAccess::ALL_ACCESS) {
             Ok(service) => service,
             Err(error) => {
-                let rollback = rollback_install(&service_exe, &permission_paths);
+                let rollback = rollback_install(&service_exe);
                 return match rollback {
                     Ok(()) => Err(error).context("registering Ashcord service"),
                     Err(rollback_error) => Err(anyhow!(
@@ -184,6 +173,22 @@ mod windows {
                 };
             }
         };
+        // The virtual account's SID only resolves once the service exists, so folder access
+        // is granted after registration and the registration is rolled back if that fails.
+        for path in &permission_paths {
+            if let Err(error) = grant_service_access(path) {
+                let error =
+                    error.context(format!("granting the service access to {}", path.display()));
+                let rollback =
+                    rollback_registered_install(service, &manager, &service_exe, &permission_paths);
+                return match rollback {
+                    Ok(()) => Err(error),
+                    Err(rollback_error) => Err(anyhow!(
+                        "{error:#}; installation cleanup also failed: {rollback_error:#}"
+                    )),
+                };
+            }
+        }
         service
             .set_description("Local Discord proxy for Ashcord plugins")
             .context("service is registered, but setting its description failed")?;
@@ -324,6 +329,10 @@ try {
                 service.stop().context("stopping Ashcord service")?;
                 wait_for_state(&service, ServiceState::Stopped, Duration::from_secs(30))?;
             }
+            for path in &permission_paths(&paths) {
+                remove_service_access(path)
+                    .with_context(|| format!("removing service access from {}", path.display()))?;
+            }
             service
                 .delete()
                 .context("removing Ashcord service registration")?;
@@ -332,10 +341,9 @@ try {
         }
 
         remove_tray_startup()?;
-        let permission_paths = permission_paths(&paths);
-        for path in &permission_paths {
-            change_local_service_access(path, false)
-                .with_context(|| format!("removing service access from {}", path.display()))?;
+        for path in &permission_paths(&paths) {
+            remove_legacy_access(path)
+                .with_context(|| format!("removing LocalService access from {}", path.display()))?;
         }
         remove_installed_paths()?;
 
@@ -357,11 +365,25 @@ try {
         Ok(())
     }
 
-    fn rollback_install(service_exe: &Path, permission_paths: &[PathBuf]) -> Result<()> {
+    fn rollback_registered_install(
+        service: Service,
+        manager: &ServiceManager,
+        service_exe: &Path,
+        permission_paths: &[PathBuf],
+    ) -> Result<()> {
         for path in permission_paths {
-            change_local_service_access(path, false)
+            remove_service_access(path)
                 .with_context(|| format!("removing service access from {}", path.display()))?;
         }
+        service
+            .delete()
+            .context("removing Ashcord service registration")?;
+        drop(service);
+        wait_for_removal(manager, Duration::from_secs(10))?;
+        rollback_install(service_exe)
+    }
+
+    fn rollback_install(service_exe: &Path) -> Result<()> {
         if service_exe.exists() {
             std::fs::remove_file(service_exe)
                 .with_context(|| format!("removing {}", service_exe.display()))?;
@@ -387,21 +409,46 @@ try {
         }
     }
 
-    fn change_local_service_access(path: &Path, grant: bool) -> Result<()> {
+    /// Grants the service's own virtual account Modify on `path` and drops any LocalService
+    /// access left by earlier versions, so no other service can read the CA key.
+    fn grant_service_access(path: &Path) -> Result<()> {
         if !path.exists() {
-            if grant {
-                bail!("service data path does not exist: {}", path.display());
-            }
+            bail!("service data path does not exist: {}", path.display());
+        }
+        remove_legacy_access(path)?;
+        let grant = format!("{SERVICE_ACCOUNT}:(OI)(CI)M");
+        run_icacls(path, &["/grant", &grant, "/T", "/C"])
+    }
+
+    /// Removes the service account's access. Must run while the service is still registered,
+    /// because `NT SERVICE\AshcordProxy` only resolves to a SID while it exists.
+    fn remove_service_access(path: &Path) -> Result<()> {
+        if !path.exists() {
             return Ok(());
         }
-        let mut command = Command::new("icacls");
-        command.arg(path);
-        if grant {
-            command.args(["/grant", "*S-1-5-19:(OI)(CI)M", "/T", "/C"]);
-        } else {
-            command.args(["/remove:g", LOCAL_SERVICE_SID, "/T", "/C"]);
+        run_icacls(
+            path,
+            &[
+                "/remove:g",
+                SERVICE_ACCOUNT,
+                LEGACY_LOCAL_SERVICE_SID,
+                "/T",
+                "/C",
+            ],
+        )
+    }
+
+    fn remove_legacy_access(path: &Path) -> Result<()> {
+        if !path.exists() {
+            return Ok(());
         }
-        let output = command
+        run_icacls(path, &["/remove:g", LEGACY_LOCAL_SERVICE_SID, "/T", "/C"])
+    }
+
+    fn run_icacls(path: &Path, args: &[&str]) -> Result<()> {
+        let output = Command::new("icacls")
+            .arg(path)
+            .args(args)
             .output()
             .with_context(|| format!("running icacls for {}", path.display()))?;
         if !output.status.success() {
