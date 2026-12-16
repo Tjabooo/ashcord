@@ -73,8 +73,9 @@ ashcord service install --auto-start --tray-at-logon
 
 The service starts immediately after installation. `--auto-start` also starts it during Windows
 boot; omit that flag to leave it set to manual startup. `--tray-at-logon` adds the tray controller
-to this user's sign-in startup. The service runs as the restricted LocalService account, with access
-granted only to Ashcord's config and data folders; its executable is installed under Program Files.
+to this user's sign-in startup. The service runs as its own virtual account (`NT SERVICE\AshcordProxy`),
+which alone gets access to Ashcord's config and data folders (they hold the CA private key); its
+executable is installed under Program Files.
 Service installation also creates a `Discord with Ashcord` shortcut on the installing user's Desktop,
 using Discord's icon when an installed Discord client is found.
 Use `ashcord service status`, `ashcord service start`, and `ashcord service stop` to manage it from a
