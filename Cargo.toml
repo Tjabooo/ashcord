@@ -41,7 +41,7 @@ zstd = "0.14"
 tray-icon = "0.21"
 windows-service = "0.8"
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
-winreg = "0.55"
+winreg = "0.56"
 winit = "0.30"
 
 [target.'cfg(target_os = "linux")'.dependencies]
